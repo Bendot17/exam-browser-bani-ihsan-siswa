@@ -1,4 +1,4 @@
-name: Build Exam Browser Siswa APK (Debug Signed)
+name: Build Exam Browser Siswa APK
 
 on:
   workflow_dispatch:
@@ -14,48 +14,51 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Find and extract Android project ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*Siswa*GitHub*Build*.zip' -print -quit)"
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP proyek APK Siswa tidak ditemukan di repositori. Unggah ZIP proyek ke folder utama repositori."
-            exit 1
-          fi
-          mkdir -p build-source
-          unzip -q "$ZIP_FILE" -d build-source
-          if [ ! -f build-source/settings.gradle ] && [ ! -f build-source/settings.gradle.kts ]; then
-            SETTINGS_FILE="$(find build-source -mindepth 2 -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
-            if [ -z "$SETTINGS_FILE" ]; then
-              echo "settings.gradle tidak ditemukan setelah ZIP diekstrak."
-              exit 1
-            fi
-            PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          else
-            PROJECT_DIR="build-source"
-          fi
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Proyek Android ditemukan di: $PROJECT_DIR"
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Build signed debug APK
-        run: gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
-
+      - name: Extract Siswa project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*Siswa*Release*Source*.zip' -print -quit)"
+          if [ -z "$ZIP_FILE" ]; then echo 'ZIP Siswa Release Source tidak ditemukan.'; ls -la; exit 1; fi
+          mkdir -p build-source
+          unzip -q "$ZIP_FILE" -d build-source
+          SETTINGS_FILE="$(find build-source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then echo 'settings.gradle tidak ditemukan.'; exit 1; fi
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      - name: Prepare permanent release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then echo 'Secret ANDROID_KEYSTORE_BASE64 belum diisi.'; exit 1; fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/baniihsan-release.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/baniihsan-release.jks" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon -p "$PROJECT_DIR" assembleRelease
+      - name: Verify APK signature
+        shell: bash
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: Exam-Browser-Siswa-APK-Debug-Signed
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: Exam-Browser-Bani-Ihsan-Siswa-Release
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
